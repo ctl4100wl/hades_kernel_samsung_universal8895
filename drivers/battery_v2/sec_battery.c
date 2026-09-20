@@ -19,6 +19,85 @@
 
 bool sleep_mode = false;
 
+#if IS_ENABLED(CONFIG_SEC_BATTERY_PORT_TEMP_SPOOF)
+#define SEC_BATTERY_PORT_TEMP_SPOOF_VALUE	250
+
+static bool sec_battery_port_temp_spoof = true;
+static int sec_battery_force_current_ma = 3000;
+
+module_param_named(force_current_ma, sec_battery_force_current_ma, int, 0644);
+MODULE_PARM_DESC(force_current_ma,
+	"Force wired input and charging current in mA; 0 restores stock limits");
+
+static int __init sec_battery_port_temp_spoof_setup(char *str)
+{
+	int enabled;
+
+	if (!get_option(&str, &enabled))
+		return 0;
+
+	sec_battery_port_temp_spoof = !!enabled;
+	pr_warn("sec_battery: USB/charger temperature spoof %s\n",
+		sec_battery_port_temp_spoof ? "enabled" : "disabled");
+	return 1;
+}
+__setup("sec_battery_port_temp_spoof=", sec_battery_port_temp_spoof_setup);
+
+static int sec_bat_port_temp(struct sec_battery_info *battery,
+			     int measured_temp, const char *sensor)
+{
+	if (!sec_battery_port_temp_spoof)
+		return measured_temp;
+
+	dev_dbg(battery->dev, "%s: %s measured=%d reported=%d\n",
+		__func__, sensor, measured_temp,
+		SEC_BATTERY_PORT_TEMP_SPOOF_VALUE);
+	return SEC_BATTERY_PORT_TEMP_SPOOF_VALUE;
+}
+
+static void sec_bat_force_wired_current(struct sec_battery_info *battery,
+					int *input_current,
+					int *charging_current)
+{
+	if (sec_battery_force_current_ma <= 0 ||
+		battery->cable_type == SEC_BATTERY_CABLE_NONE ||
+		is_wireless_type(battery->cable_type))
+		return;
+
+	*input_current = sec_battery_force_current_ma;
+	*charging_current = sec_battery_force_current_ma;
+	pr_info("%s: force wired input/charge current to %d mA\n",
+		__func__, sec_battery_force_current_ma);
+}
+#else
+static inline int sec_bat_port_temp(struct sec_battery_info *battery,
+				    int measured_temp, const char *sensor)
+{
+	(void)battery;
+	(void)sensor;
+	return measured_temp;
+}
+
+static inline void sec_bat_force_wired_current(
+		struct sec_battery_info *battery, int *input_current,
+		int *charging_current)
+{
+	(void)battery;
+	(void)input_current;
+	(void)charging_current;
+}
+#endif
+
+int sec_bat_get_force_current_ma(void)
+{
+#if IS_ENABLED(CONFIG_SEC_BATTERY_PORT_TEMP_SPOOF)
+	return sec_battery_force_current_ma;
+#else
+	return 0;
+#endif
+}
+EXPORT_SYMBOL_GPL(sec_bat_get_force_current_ma);
+
 static struct device_attribute sec_battery_attrs[] = {
 	SEC_BATTERY_ATTR(batt_reset_soc),
 	SEC_BATTERY_ATTR(batt_read_raw_soc),
@@ -961,6 +1040,9 @@ static int sec_bat_set_charging_current(struct sec_battery_info *battery)
 			}
 		}
 	}
+
+	/* Apply the test override after SIOP, AFC/PD, AICL and swelling limits. */
+	sec_bat_force_wired_current(battery, &input_current, &charging_current);
 
 	/* In wireless charging, must be set charging current before input current. */
 	if (is_wireless_type(battery->cable_type) &&
@@ -2703,7 +2785,8 @@ static void sec_bat_get_temperature_info(
 		if (battery->pdata->usb_thermal_source) {
 			sec_bat_get_value_by_adc(battery,
 				   SEC_BAT_ADC_CHANNEL_USB_TEMP, &value);
-			battery->usb_temp = value.intval;
+			battery->usb_temp = sec_bat_port_temp(battery,
+				value.intval, "usb");
 			if (battery->vbus_limit && battery->usb_temp <= battery->temp_highlimit_recovery)
 				battery->vbus_limit = false;
 		}
@@ -2711,7 +2794,8 @@ static void sec_bat_get_temperature_info(
 		if (battery->pdata->chg_thermal_source) {
 			sec_bat_get_value_by_adc(battery,
 				   SEC_BAT_ADC_CHANNEL_CHG_TEMP, &value);
-			battery->chg_temp = value.intval;
+			battery->chg_temp = sec_bat_port_temp(battery,
+				value.intval, "charger");
 		}
 
 		if (battery->pdata->wpc_thermal_source) {
@@ -6385,7 +6469,7 @@ static int sec_bat_set_property(struct power_supply *psy,
 	int current_cable_type = SEC_BATTERY_CABLE_NONE;
 	int full_check_type = SEC_BATTERY_FULLCHARGED_NONE;
 	union power_supply_propval value = {0, };
-	enum power_supply_ext_property ext_psp = psp;
+	enum power_supply_ext_property ext_psp = (enum power_supply_ext_property) psp;
 
 	dev_dbg(battery->dev,
 		"%s: (%d,%d)\n", __func__, psp, val->intval);
@@ -6645,7 +6729,7 @@ static int sec_bat_get_property(struct power_supply *psy,
 {
 	struct sec_battery_info *battery = power_supply_get_drvdata(psy);
 	union power_supply_propval value = {0, };
-	enum power_supply_ext_property ext_psp = psp;
+	enum power_supply_ext_property ext_psp = (enum power_supply_ext_property) psp;
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_STATUS:
@@ -6880,7 +6964,7 @@ static int sec_ac_get_property(struct power_supply *psy,
 			       union power_supply_propval *val)
 {
 	struct sec_battery_info *battery = power_supply_get_drvdata(psy);
-	enum power_supply_ext_property ext_psp = psp;
+	enum power_supply_ext_property ext_psp = (enum power_supply_ext_property) psp;
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_ONLINE:
@@ -6975,7 +7059,7 @@ static int sec_wireless_set_property(struct power_supply *psy,
 				const union power_supply_propval *val)
 {
 	struct sec_battery_info *battery = power_supply_get_drvdata(psy);
-	enum power_supply_ext_property ext_psp = psp;
+	enum power_supply_ext_property ext_psp = (enum power_supply_ext_property) psp;
 
 	switch (psp) {
 	case POWER_SUPPLY_PROP_ONLINE:
