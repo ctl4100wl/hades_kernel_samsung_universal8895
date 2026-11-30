@@ -1,4 +1,8 @@
 #include <linux/types.h>
+#include <linux/cpufreq.h>
+#include <linux/kobject.h>
+#include <linux/mutex.h>
+#include <dt-bindings/clock/exynos8895.h>
 #include <linux/kernel.h>
 #include <linux/slab.h>
 #include <linux/io.h>
@@ -268,3 +272,180 @@ int fvmap_init(void __iomem *sram_base)
 
 	return 0;
 }
+
+#ifdef CONFIG_HADES_EXYNOS8895_OC
+#define HADES_VOLT_STEP_UV 6250
+
+static DEFINE_MUTEX(hades_fvmap_lock);
+
+static struct rate_volt *hades_volt_rows(unsigned int id, unsigned int *count,
+				       unsigned int *offset)
+{
+	struct fvmap_header *header = fvmap_base;
+	unsigned int idx = GET_IDX(id);
+
+	if (!header || !sram_fvmap_base || !IS_ACPM_VCLK(id) ||
+	    idx >= cmucal_get_list_size(ACPM_VCLK_TYPE))
+		return NULL;
+
+	*count = header[idx].num_of_lv;
+	*offset = header[idx].o_ratevolt;
+	if (!*count || *offset > FVMAP_SIZE ||
+	    !IS_ALIGNED(*offset, sizeof(unsigned int)) ||
+	    *count > (FVMAP_SIZE - *offset) / sizeof(struct rate_volt))
+		return NULL;
+
+	return (void *)header + *offset;
+}
+
+ssize_t hades_volt_table_show(unsigned int id, char *buf)
+{
+	unsigned long max_rate = cal_dfs_get_max_freq(id);
+	unsigned long min_rate = cal_dfs_get_min_freq(id);
+	unsigned int count, offset, i;
+	struct rate_volt *rows;
+	ssize_t len = 0;
+
+	mutex_lock(&hades_fvmap_lock);
+	rows = hades_volt_rows(id, &count, &offset);
+	if (!rows || !max_rate) {
+		len = -ENODEV;
+		goto out;
+	}
+
+	for (i = 0; i < count; i++) {
+		if (rows[i].rate > max_rate || rows[i].rate < min_rate)
+			continue;
+		len += scnprintf(buf + len, PAGE_SIZE - len, "%u %u\n",
+				rows[i].rate, rows[i].volt);
+	}
+out:
+	mutex_unlock(&hades_fvmap_lock);
+	return len;
+}
+EXPORT_SYMBOL_GPL(hades_volt_table_show);
+
+ssize_t hades_volt_table_store(unsigned int id, const char *buf, size_t len)
+{
+	unsigned int min_uv, max_uv, rate, uv, count, offset, i;
+	struct rate_volt __iomem *live_rows;
+	struct rate_volt *rows;
+	ssize_t ret = -EINVAL;
+	char input[40], *value, *rate_text;
+
+	switch (id) {
+	case ACPM_DVFS_CPUCL0:
+		min_uv = 450000;
+		max_uv = 1250000;
+		break;
+	case ACPM_DVFS_CPUCL1:
+		min_uv = 600000;
+		max_uv = 1100000;
+		break;
+	case ACPM_DVFS_G3D:
+		min_uv = 600000;
+		max_uv = 1300000;
+		break;
+	default:
+		return -EOPNOTSUPP;
+	}
+
+	if (!len || len >= sizeof(input) || memchr(buf, '\0', len))
+		return -EINVAL;
+	memcpy(input, buf, len);
+	input[len] = '\0';
+	value = strim(input);
+	rate_text = strsep(&value, " \t");
+	if (!value || kstrtouint(rate_text, 10, &rate) ||
+	    kstrtouint(skip_spaces(value), 10, &uv))
+		return -EINVAL;
+
+	if (uv < min_uv || uv > max_uv || rate < cal_dfs_get_min_freq(id) ||
+	    rate > cal_dfs_get_max_freq(id))
+		return -ERANGE;
+
+	uv = DIV_ROUND_CLOSEST(uv, HADES_VOLT_STEP_UV) * HADES_VOLT_STEP_UV;
+
+	mutex_lock(&hades_fvmap_lock);
+	rows = hades_volt_rows(id, &count, &offset);
+	if (!rows) {
+		ret = -ENODEV;
+		goto out;
+	}
+
+	live_rows = sram_fvmap_base + offset;
+	for (i = 0; i < count; i++) {
+		if (rows[i].rate != rate || readl(&live_rows[i].rate) != rate)
+			continue;
+
+		/* ACPM reads its SRAM voltage table when programming this rate. */
+		writel(uv, &live_rows[i].volt);
+		WRITE_ONCE(rows[i].volt, uv);
+		ret = len;
+		break;
+	}
+out:
+	mutex_unlock(&hades_fvmap_lock);
+	return ret;
+}
+EXPORT_SYMBOL_GPL(hades_volt_table_store);
+
+static ssize_t cluster0_volt_table_show(struct kobject *kobj,
+				       struct kobj_attribute *attr, char *buf)
+{
+	return hades_volt_table_show(ACPM_DVFS_CPUCL1, buf);
+}
+
+static ssize_t cluster0_volt_table_store(struct kobject *kobj,
+					struct kobj_attribute *attr,
+					const char *buf, size_t len)
+{
+	return hades_volt_table_store(ACPM_DVFS_CPUCL1, buf, len);
+}
+
+static ssize_t cluster1_volt_table_show(struct kobject *kobj,
+				       struct kobj_attribute *attr, char *buf)
+{
+	return hades_volt_table_show(ACPM_DVFS_CPUCL0, buf);
+}
+
+static ssize_t cluster1_volt_table_store(struct kobject *kobj,
+					struct kobj_attribute *attr,
+					const char *buf, size_t len)
+{
+	return hades_volt_table_store(ACPM_DVFS_CPUCL0, buf, len);
+}
+
+static struct kobj_attribute cluster0_volt_table = __ATTR_RW(cluster0_volt_table);
+static struct kobj_attribute cluster1_volt_table = __ATTR_RW(cluster1_volt_table);
+
+static struct attribute *hades_cpu_voltage_attrs[] = {
+	&cluster0_volt_table.attr,
+	&cluster1_volt_table.attr,
+	NULL,
+};
+
+static const struct attribute_group hades_cpu_voltage_group = {
+	.attrs = hades_cpu_voltage_attrs,
+};
+
+static int __init hades_cpu_voltage_init(void)
+{
+	struct kobject *kobj;
+	int ret;
+
+	if (!fvmap_base || !cpufreq_global_kobject)
+		return -ENODEV;
+
+	kobj = kobject_create_and_add("mp-cpufreq", cpufreq_global_kobject);
+	if (!kobj)
+		return -ENOMEM;
+
+	ret = sysfs_create_group(kobj, &hades_cpu_voltage_group);
+	if (ret)
+		kobject_put(kobj);
+
+	return ret;
+}
+late_initcall(hades_cpu_voltage_init);
+#endif

@@ -52,6 +52,10 @@ extern unsigned long cal_dfs_cached_get_rate(unsigned int id);
 extern unsigned long cal_dfs_get_rate(unsigned int id);
 extern int cal_dfs_get_rate_table(unsigned int id, unsigned long *table);
 extern int cal_dfs_get_asv_table(unsigned int id, unsigned int *table);
+#ifdef CONFIG_HADES_EXYNOS8895_OC
+ssize_t hades_volt_table_show(unsigned int id, char *buf);
+ssize_t hades_volt_table_store(unsigned int id, const char *buf, size_t len);
+#endif
 extern int cal_dfs_get_bigturbo_max_freq(unsigned int *table);
 extern unsigned int cal_dfs_get_boot_freq(unsigned int id);
 extern unsigned int cal_dfs_get_resume_freq(unsigned int id);

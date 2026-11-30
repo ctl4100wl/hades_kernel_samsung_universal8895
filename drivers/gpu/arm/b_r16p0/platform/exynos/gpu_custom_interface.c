@@ -18,6 +18,7 @@
 #include <mali_kbase.h>
 
 #include <linux/fb.h>
+#include <soc/samsung/cal-if.h>
 
 #if defined(CONFIG_MALI_DVFS) && defined(CONFIG_EXYNOS_THERMAL) && defined(CONFIG_GPU_THERMAL)
 #include "exynos_tmu.h"
@@ -1369,6 +1370,32 @@ static ssize_t show_cl_boost_disable(struct device *dev, struct device_attribute
  * This is used for obtaining information about the mali t series operating clock & framebuffer address,
  */
 
+#ifdef CONFIG_HADES_EXYNOS8895_OC
+static ssize_t volt_table_show(struct device *dev, struct device_attribute *attr,
+			       char *buf)
+{
+	struct kbase_device *kbdev = dev_get_drvdata(dev);
+	struct exynos_context *platform = kbdev ? kbdev->platform_context : NULL;
+
+	if (!platform)
+		return -ENODEV;
+	return hades_volt_table_show(platform->g3d_cmu_cal_id, buf);
+}
+
+static ssize_t volt_table_store(struct device *dev, struct device_attribute *attr,
+				const char *buf, size_t len)
+{
+	struct kbase_device *kbdev = dev_get_drvdata(dev);
+	struct exynos_context *platform = kbdev ? kbdev->platform_context : NULL;
+
+	if (!platform)
+		return -ENODEV;
+	return hades_volt_table_store(platform->g3d_cmu_cal_id, buf, len);
+}
+
+static DEVICE_ATTR_RW(volt_table);
+#endif
+
 DEVICE_ATTR(clock, S_IRUGO|S_IWUSR, show_clock, set_clock);
 DEVICE_ATTR(vol, S_IRUGO, show_vol, NULL);
 DEVICE_ATTR(power_state, S_IRUGO, show_power_state, NULL);
@@ -2103,6 +2130,10 @@ int gpu_create_sysfs_file(struct device *dev)
 	}
 #endif
 
+#ifdef CONFIG_HADES_EXYNOS8895_OC
+	if (device_create_file(dev, &dev_attr_volt_table))
+		dev_warn(dev, "could not create voltage table attribute\n");
+#endif
 	return 0;
 out:
 	return -ENOENT;
@@ -2110,6 +2141,9 @@ out:
 
 void gpu_remove_sysfs_file(struct device *dev)
 {
+#ifdef CONFIG_HADES_EXYNOS8895_OC
+	device_remove_file(dev, &dev_attr_volt_table);
+#endif
 	device_remove_file(dev, &dev_attr_clock);
 	device_remove_file(dev, &dev_attr_vol);
 	device_remove_file(dev, &dev_attr_power_state);

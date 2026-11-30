@@ -10,16 +10,12 @@ permissions:
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        device: [dreamlte, dream2lte, greatlte]
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     env:
       ARCH: arm64
       CROSS_COMPILE: aarch64-linux-gnu-
-      DEVICE: ${{ matrix.device }}
+      DEVICE: greatlte
       HOST_FLAGS: "-Wall -Wmissing-prototypes -Wstrict-prototypes -O2 -fomit-frame-pointer -std=gnu89 -Wno-dangling-pointer -fcommon"
 
     steps:
@@ -52,7 +48,7 @@ jobs:
           sha256sum arch/arm64/boot/Image arch/arm64/boot/dtb.img > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
-          name: Hades-Pie-v12-test-${{ matrix.device }}-${{ github.sha }}
+          name: Hades-Pie-v12-test-greatlte-${{ github.sha }}
           if-no-files-found: error
           retention-days: 14
           path: |
