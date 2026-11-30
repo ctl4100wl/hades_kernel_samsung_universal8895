@@ -1,0 +1,58 @@
+name: Build Hades Pie v12 test kernel
+
+on:
+  push:
+    branches: [pie-v12-oc-root]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [dreamlte, dream2lte, greatlte]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    env:
+      ARCH: arm64
+      CROSS_COMPILE: aarch64-linux-gnu-
+      DEVICE: ${{ matrix.device }}
+      HOST_FLAGS: "-Wall -Wmissing-prototypes -Wstrict-prototypes -O2 -fomit-frame-pointer -std=gnu89 -Wno-dangling-pointer -fcommon"
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison flex gcc-aarch64-linux-gnu libelf-dev libssl-dev
+      - name: Configure and build
+        run: |
+          export LOCALVERSION="-g$(git rev-parse --short=12 HEAD)"
+          make CCACHE= HOSTCFLAGS="$HOST_FLAGS" "exynos8895-${DEVICE}_defconfig"
+          scripts/config --disable LOCALVERSION_AUTO
+          make CCACHE= HOSTCFLAGS="$HOST_FLAGS" olddefconfig
+          grep -Fx CONFIG_HADES_EXYNOS8895_OC=y .config
+          grep -Fx CONFIG_HADES_OC_LITTLE_MAX_KHZ=2002000 .config
+          grep -Fx CONFIG_HADES_OC_BIG_MAX_KHZ=2652000 .config
+          grep -Fx CONFIG_HADES_OC_G3D_MAX_KHZ=683000 .config
+          make -s CCACHE= kernelrelease | tee kernelrelease.txt
+          make -j"$(nproc)" CCACHE= HOSTCFLAGS="$HOST_FLAGS" Image dtb.img
+          test -s arch/arm64/boot/Image
+          test -s arch/arm64/boot/dtb.img
+          sha256sum arch/arm64/boot/Image arch/arm64/boot/dtb.img > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hades-Pie-v12-test-${{ matrix.device }}-${{ github.sha }}
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            arch/arm64/boot/Image
+            arch/arm64/boot/dtb.img
+            kernelrelease.txt
+            SHA256SUMS
