@@ -1,0 +1,69 @@
+name: Package Hades Pie v12 AnyKernel3
+
+on:
+  push:
+    branches: [pie-v12-anykernel3]
+    paths:
+      - ".github/workflows/package-pie-v12-anykernel3.yml"
+      - "packaging/pie-v12/anykernel.sh"
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  package:
+    name: Repack existing greatlte artifact
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    env:
+      SOURCE_SHA: a0f6190b9adee2cd32c81ae895c5e0b24c7a4bb3
+      SOURCE_ARTIFACT_ID: "15390274084"
+      SOURCE_ARTIFACT_SHA256: f76fd528c6d66647d9997cf015a42a878516a3ba9ba36ee39dc26172759fc2a7
+      AK3_SHA: 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+      FLASH_ZIP: Hades-Pie-v12-OC-BakaSU-greatlte-a0f6190b9ade-AnyKernel3.zip
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify and extract the prebuilt Image and DTB
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$SOURCE_ARTIFACT_ID/zip" > "$RUNNER_TEMP/kernel.zip"
+          printf '%s  %s\n' "$SOURCE_ARTIFACT_SHA256" "$RUNNER_TEMP/kernel.zip" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/kernel.zip" -d "$RUNNER_TEMP/kernel"
+          cd "$RUNNER_TEMP/kernel"
+          sha256sum --check SHA256SUMS
+          grep -Fx "4.4.111-Hades-Pie-v12-OC-BakaSU-greatlte-g${SOURCE_SHA:0:12}" kernelrelease.txt
+          test "$(od -An -tx1 -j56 -N4 arch/arm64/boot/Image | tr -d '[:space:]')" = 41524d64
+
+      - name: Package and verify the recovery ZIP
+        run: |
+          template="$RUNNER_TEMP/AnyKernel3"
+          git init -q "$template"
+          git -C "$template" fetch -q --depth=1 https://github.com/osm0sis/AnyKernel3.git "$AK3_SHA"
+          git -C "$template" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$template" rev-parse HEAD)" = "$AK3_SHA"
+          cp packaging/pie-v12/anykernel.sh "$template/anykernel.sh"
+          cp "$RUNNER_TEMP/kernel/arch/arm64/boot/"{Image,dtb.img} "$template/"
+          cd "$template"
+          sh -n anykernel.sh
+          test -s META-INF/com/google/android/update-binary
+          test -s tools/ak3-core.sh
+          test -s Image
+          test -s dtb.img
+          zip -qr "$GITHUB_WORKSPACE/$FLASH_ZIP" META-INF tools LICENSE anykernel.sh Image dtb.img
+          unzip -tq "$GITHUB_WORKSPACE/$FLASH_ZIP"
+          for file in Image dtb.img; do
+            unzip -p "$GITHUB_WORKSPACE/$FLASH_ZIP" "$file" | cmp - "$RUNNER_TEMP/kernel/arch/arm64/boot/$file"
+          done
+          sha256sum "$GITHUB_WORKSPACE/$FLASH_ZIP" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Hades-Pie-v12-OC-BakaSU-greatlte-AnyKernel3
+          path: ${{ env.FLASH_ZIP }}
+          if-no-files-found: error
+          retention-days: 14
