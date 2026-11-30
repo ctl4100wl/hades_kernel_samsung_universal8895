@@ -1,3 +1,5 @@
+
+obj-$(CONFIG_KSU)		+= kernelsu/
 #
 # Makefile for the Linux kernel device drivers.
 #
