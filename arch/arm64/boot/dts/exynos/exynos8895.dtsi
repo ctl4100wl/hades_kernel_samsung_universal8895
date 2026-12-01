@@ -4699,7 +4699,7 @@
 			polling-delay = <1000>;
 			thermal-sensors = <&tmuctrl_0>;
 			governor = "power_allocator";
-			sustainable-power = <2000>;
+			sustainable-power = <5000>;
 			k_po = <100>;
 			k_pu = <85>;
 			k_i = <100>;
@@ -4713,12 +4713,12 @@
 					type = "active";
 				};
 				mngs_alert0: mngs-alert0 {
-					temperature = <65000>; /* millicelsius */
+					temperature = <85000>; /* millicelsius */
 					hysteresis = <2000>; /* millicelsius */
 					type = "active";
 				};
 				mngs_alert1: mngs-alert1 {
-					temperature = <83000>; /* millicelsius */
+					temperature = <92000>; /* millicelsius */
 					hysteresis = <5000>; /* millicelsius */
 					type = "passive";
 				};
