@@ -2,7 +2,7 @@
 
 # HadesROM P v12 on Samsung Galaxy Note8 (greatlte).
 properties() { '
-kernel.string=Hades Pie v12 OC + BakaSU for greatlte
+kernel.string=Hades Pie v12 EAS + BakaSU for greatlte
 do.devicecheck=1
 do.modules=0
 do.systemless=0
@@ -22,7 +22,7 @@ PATCH_VBMETA_FLAG=auto;
 
 . tools/ak3-core.sh;
 
-ui_print " " "Hades Pie v12 OC + BakaSU" "Device: Galaxy Note8 (greatlte)" "Kernel and DTB from a0f6190b9ade" " ";
+ui_print " " "Hades Pie v12 EAS + BakaSU" "Device: Galaxy Note8 (greatlte)" "Android 9 Pie kernel and DTB" " ";
 
 # Retain the installed ROM's ramdisk.
 split_boot;

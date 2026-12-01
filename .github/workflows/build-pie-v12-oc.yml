@@ -1,8 +1,8 @@
-name: Build Hades Pie v12 test kernel
+name: Build Hades Pie v12 EAS AnyKernel3
 
 on:
   push:
-    branches: [pie-v12-oc-root]
+    branches: [pie-v12-eas]
   workflow_dispatch:
 
 permissions:
@@ -16,6 +16,8 @@ jobs:
       ARCH: arm64
       CROSS_COMPILE: aarch64-linux-gnu-
       DEVICE: greatlte
+      AK3_SHA: 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+      FLASH_ZIP: Hades-Pie-v12-EAS-BakaSU-greatlte-AnyKernel3.zip
       HOST_FLAGS: "-Wall -Wmissing-prototypes -Wstrict-prototypes -O2 -fomit-frame-pointer -std=gnu89 -Wno-dangling-pointer -fcommon"
 
     steps:
@@ -44,6 +46,8 @@ jobs:
           grep -Fx CONFIG_HADES_OC_BIG_MAX_KHZ=2652000 .config
           grep -Fx CONFIG_HADES_OC_G3D_MAX_KHZ=683000 .config
           test "$(git -C BakaSU rev-parse HEAD)" = 6a9851e06ef5173af3f9b4c22231817bec5bb828
+          grep -Fx CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y .config
+          grep -Fx CONFIG_CPU_FREQ_GOV_SCHEDUTIL=y .config
           grep -Fx CONFIG_KSU=y .config
           grep -Fx CONFIG_KSU_MANUAL_HOOK=y .config
           ! grep -Eq '^CONFIG_KSU_(TRACEPOINT_HOOK|SUSFS)=y' .config
@@ -52,13 +56,32 @@ jobs:
           test -s arch/arm64/boot/Image
           test -s arch/arm64/boot/dtb.img
           sha256sum arch/arm64/boot/Image arch/arm64/boot/dtb.img > SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - name: Package and verify the recovery ZIP
+        run: |
+          sha256sum --check SHA256SUMS
+          template="$RUNNER_TEMP/AnyKernel3"
+          git init -q "$template"
+          git -C "$template" fetch -q --depth=1 https://github.com/osm0sis/AnyKernel3.git "$AK3_SHA"
+          git -C "$template" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$template" rev-parse HEAD)" = "$AK3_SHA"
+          cp packaging/pie-v12/anykernel.sh "$template/anykernel.sh"
+          cp arch/arm64/boot/{Image,dtb.img} "$template/"
+          cd "$template"
+          sh -n anykernel.sh
+          test -s META-INF/com/google/android/update-binary
+          test -s tools/ak3-core.sh
+          test "$(od -An -tx1 -j56 -N4 Image | tr -d '[:space:]')" = 41524d64
+          zip -qr "$GITHUB_WORKSPACE/$FLASH_ZIP" META-INF tools LICENSE anykernel.sh Image dtb.img
+          unzip -tq "$GITHUB_WORKSPACE/$FLASH_ZIP"
+          for file in Image dtb.img; do
+            unzip -p "$GITHUB_WORKSPACE/$FLASH_ZIP" "$file" | cmp - "$GITHUB_WORKSPACE/arch/arm64/boot/$file"
+          done
+          cat "$GITHUB_WORKSPACE/kernelrelease.txt" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum "$GITHUB_WORKSPACE/$FLASH_ZIP" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
         with:
-          name: Hades-Pie-v12-test-greatlte-${{ github.sha }}
+          archive: false
+          path: ${{ env.FLASH_ZIP }}
           if-no-files-found: error
           retention-days: 14
-          path: |
-            arch/arm64/boot/Image
-            arch/arm64/boot/dtb.img
-            kernelrelease.txt
-            SHA256SUMS
