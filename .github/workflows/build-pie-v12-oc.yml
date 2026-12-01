@@ -42,6 +42,7 @@ jobs:
           scripts/config --disable LOCALVERSION_AUTO
           make HOSTCFLAGS="$HOST_FLAGS" olddefconfig
           grep -Fx CONFIG_HADES_EXYNOS8895_OC=y .config
+          grep -Fx CONFIG_SEC_BATTERY_PORT_TEMP_SPOOF=y .config
           grep -Fx CONFIG_HADES_OC_LITTLE_MAX_KHZ=2002000 .config
           grep -Fx CONFIG_HADES_OC_BIG_MAX_KHZ=2808000 .config
           grep -Fx CONFIG_HADES_OC_G3D_MAX_KHZ=683000 .config
