@@ -109,6 +109,13 @@ config ACPM_DVFS
 	help
 	  Support ACPM DVFS for Exynos SoC.
 
+config HADES_EXYNOS8895_EAS
+	bool "Exynos8895 energy-aware idle wake placement"
+	depends on SOC_EXYNOS8895 && SMP && OF && CPU_FREQ_GOV_SCHEDUTIL=y
+	help
+	  Use the device-tree core and cluster energy model for CFS idle
+	  wakeups, falling back to the Samsung scheduler under contention.
+
 config HADES_EXYNOS8895_OC
 	bool "Hades Exynos8895 frequency overclock"
 	depends on SOC_EXYNOS8895 && CAL_IF && CMUCAL && ACPM_DVFS

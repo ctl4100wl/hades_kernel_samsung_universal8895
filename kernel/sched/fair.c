@@ -20,7 +20,9 @@
  *  Copyright (C) 2007 Red Hat, Inc., Peter Zijlstra
  */
 
+#include <linux/init.h>
 #include <linux/latencytop.h>
+#include <linux/topology.h>
 #include <linux/sched.h>
 #include <linux/cpumask.h>
 #include <linux/cpuidle.h>
@@ -6708,6 +6710,158 @@ static int cpu_util(int cpu)
 	return (util >= capacity) ? capacity : util;
 }
 #endif
+#ifdef CONFIG_HADES_EXYNOS8895_EAS
+#define HADES_EAS_ROWS 16
+
+struct hades_eas_state {
+	u32 capacity;
+	u32 power;
+};
+
+struct hades_eas_table {
+	struct hades_eas_state state[2][HADES_EAS_ROWS];
+	unsigned int nr_states;
+};
+
+static struct hades_eas_table hades_eas_tables[NR_CPUS];
+static bool hades_eas_ready;
+
+static int __init hades_eas_init(void)
+{
+	struct device_node *np, *cost;
+	struct hades_eas_table *table;
+	u32 values[2 * HADES_EAS_ROWS];
+	int cpu, level, count, i, ret;
+
+	for_each_possible_cpu(cpu) {
+		np = of_get_cpu_node(cpu, NULL);
+		if (!np)
+			return 0;
+		table = &hades_eas_tables[cpu];
+		for (level = 0; level < ARRAY_SIZE(table->state); level++) {
+			cost = of_parse_phandle(np, "sched-energy-costs", level);
+			if (!cost)
+				goto invalid;
+			count = of_property_count_u32_elems(cost, "busy-cost-data");
+			if (count < 2 || count > ARRAY_SIZE(values) || count % 2) {
+				of_node_put(cost);
+				goto invalid;
+			}
+			ret = of_property_read_u32_array(cost, "busy-cost-data",
+							 values, count);
+			of_node_put(cost);
+			if (ret || (level && table->nr_states != count / 2))
+				goto invalid;
+			table->nr_states = count / 2;
+			for (i = 0; i < table->nr_states; i++) {
+				u32 cap = values[2 * i];
+				u32 power = values[2 * i + 1];
+
+				if (!cap || cap > SCHED_CAPACITY_SCALE ||
+				    !power || power > 100000 ||
+				    (i && cap <= table->state[level][i - 1].capacity) ||
+				    (level && cap != table->state[0][i].capacity))
+					goto invalid;
+				table->state[level][i].capacity = cap;
+				table->state[level][i].power = power;
+			}
+		}
+		of_node_put(np);
+	}
+
+	smp_store_release(&hades_eas_ready, true);
+	pr_info("sched: Exynos8895 idle-wakeup energy model enabled\n");
+	return 0;
+
+invalid:
+	of_node_put(np);
+	pr_warn("sched: invalid Exynos8895 energy-costs for CPU%d\n", cpu);
+	return 0;
+}
+late_initcall(hades_eas_init);
+
+static unsigned int hades_eas_cluster_energy(const struct hades_eas_table *table,
+					     unsigned int peak,
+					     unsigned int total)
+{
+	unsigned int i, required = peak + DIV_ROUND_UP(peak, 4);
+
+	if (!peak)
+		return 0;
+
+	for (i = 0; i < table->nr_states; i++) {
+		const struct hades_eas_state *core = &table->state[0][i];
+		const struct hades_eas_state *cluster = &table->state[1][i];
+
+		if (core->capacity >= required)
+			return DIV_ROUND_UP(core->power * total +
+					    cluster->power *
+					    min(total, core->capacity),
+					    core->capacity);
+	}
+	return UINT_MAX;
+}
+
+static unsigned int hades_eas_idle_cost(int cpu, unsigned int demand)
+{
+	const struct hades_eas_table *table = &hades_eas_tables[cpu];
+	unsigned int before, after, peak = 0, total = 0;
+	int sibling;
+
+	if (!cpu_active(cpu) || !idle_cpu(cpu) ||
+	    demand + DIV_ROUND_UP(demand, 4) > capacity_of(cpu))
+		return UINT_MAX;
+
+	for_each_cpu_and(sibling, topology_core_cpumask(cpu), cpu_active_mask) {
+		struct rq *rq = cpu_rq(sibling);
+		unsigned int util;
+
+		if (READ_ONCE(rq->rt.rt_nr_running) || READ_ONCE(rq->dl.dl_nr_running))
+			return UINT_MAX;
+		util = cpu_util(sibling);
+		peak = max(peak, util);
+		total += util;
+	}
+
+	before = hades_eas_cluster_energy(table, peak, total);
+	after = hades_eas_cluster_energy(table, max(peak, demand), total + demand);
+	if (before == UINT_MAX || after == UINT_MAX || after < before)
+		return UINT_MAX;
+	return after - before;
+}
+
+static int hades_eas_select_idle(struct task_struct *p, int target)
+{
+	unsigned int demand, best_cost, cost;
+	int cpu, best = target;
+
+	if (!smp_load_acquire(&hades_eas_ready) || target >= nr_cpu_ids ||
+	    target < 0 || !cpumask_test_cpu(target, tsk_cpus_allowed(p)) ||
+	    p->nr_cpus_allowed < 2 || schedtune_task_boost(p))
+		return target;
+
+	demand = task_util(p);
+	if (!demand)
+		return target;
+
+	best_cost = hades_eas_idle_cost(target, demand);
+	if (best_cost == UINT_MAX)
+		return target;
+
+	for_each_cpu_and(cpu, tsk_cpus_allowed(p), cpu_active_mask) {
+		if (cpumask_test_cpu(cpu, topology_core_cpumask(target)))
+			continue;
+		cost = hades_eas_idle_cost(cpu, demand);
+		/* Keep the default target for marginal differences. */
+		if (cost < best_cost - best_cost / 16) {
+			best = cpu;
+			best_cost = cost;
+		}
+	}
+	return best;
+}
+#endif
+
 /*
  * select_task_rq_fair: Select target runqueue for the waking task in domains
  * that have the 'sd_flag' flag set. In practice, this is SD_BALANCE_WAKE,
@@ -6807,6 +6961,15 @@ select_task_rq_fair(struct task_struct *p, int prev_cpu, int sd_flag, int wake_f
 		/* while loop will break here if sd == NULL */
 	}
 	rcu_read_unlock();
+
+#ifdef CONFIG_HADES_EXYNOS8895_EAS
+	if ((sd_flag & SD_BALANCE_WAKE) && !sync) {
+		int energy_cpu = hades_eas_select_idle(p, new_cpu);
+
+		if (energy_cpu != new_cpu)
+			return energy_cpu;
+	}
+#endif
 
 #ifdef CONFIG_SCHED_HMP
 	if (hmp_family_boost(p) && p->parent && p->parent->pid > 2) {
