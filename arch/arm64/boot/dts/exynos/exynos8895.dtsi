@@ -4699,7 +4699,7 @@
 			polling-delay = <1000>;
 			thermal-sensors = <&tmuctrl_0>;
 			governor = "power_allocator";
-			sustainable-power = <5000>;
+			sustainable-power = <3000>;
 			k_po = <100>;
 			k_pu = <85>;
 			k_i = <100>;
@@ -4713,7 +4713,7 @@
 					type = "active";
 				};
 				mngs_alert0: mngs-alert0 {
-					temperature = <85000>; /* millicelsius */
+					temperature = <90000>; /* millicelsius */
 					hysteresis = <2000>; /* millicelsius */
 					type = "active";
 				};
