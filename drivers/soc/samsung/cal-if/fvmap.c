@@ -181,8 +181,6 @@ int fvmap_get_raw_voltage_table(unsigned int id)
 
 #ifdef CONFIG_HADES_EXYNOS8895_OC
 #define HADES_VOLT_STEP_UV 6250
-#define HADES_G3D_683_KHZ 683000U
-#define HADES_G3D_683_UV 750000U
 
 static DEFINE_MUTEX(hades_fvmap_lock);
 
@@ -207,35 +205,44 @@ static struct rate_volt *hades_volt_rows(unsigned int id, unsigned int *count,
 }
 
 /*
- * Some Exynos8895 firmware exposes the 683 MHz slot with zero voltage.
- * A2N R66 uses 750000 uV for this exact operating point. Seed the live
- * slot before taking the Linux snapshot so both users agree on its value.
+ * A2N R66 provides voltages for the Exynos8895 G3D overclock levels.
+ * Seed zero-voltage SRAM slots before taking the Linux snapshot.
  */
 static void hades_fvmap_seed_g3d(unsigned int id)
 {
+	static const struct rate_volt fallback[] = {
+		{ 683000, 750000 },
+		{ 764000, 800000 },
+		{ 839000, 850000 },
+	};
 	struct rate_volt __iomem *live;
-	unsigned int count, offset, i;
+	unsigned long max_rate;
+	unsigned int count, offset, rate, volt, i, j;
 
-	if (id != ACPM_DVFS_G3D ||
-	    cal_dfs_get_max_freq(id) < HADES_G3D_683_KHZ ||
-	    !hades_volt_rows(id, &count, &offset))
+	if (id != ACPM_DVFS_G3D || !hades_volt_rows(id, &count, &offset))
 		return;
 
+	max_rate = cal_dfs_get_max_freq(id);
 	live = sram_fvmap_base + offset;
 	for (i = 0; i < count; i++) {
-		if (readl(&live[i].rate) != HADES_G3D_683_KHZ)
+		rate = readl(&live[i].rate);
+		if (rate > max_rate || readl(&live[i].volt))
 			continue;
-		if (readl(&live[i].volt))
-			return;
 
-		writel(HADES_G3D_683_UV, &live[i].volt);
-		if (readl(&live[i].volt) == HADES_G3D_683_UV)
-			pr_info("hades-oc: G3D %u kHz FVMAP seeded at %u uV\n",
-				HADES_G3D_683_KHZ, HADES_G3D_683_UV);
-		else
-			pr_warn("hades-oc: G3D %u kHz FVMAP write did not stick\n",
-				HADES_G3D_683_KHZ);
-		return;
+		for (j = 0; j < ARRAY_SIZE(fallback); j++) {
+			if (rate != fallback[j].rate)
+				continue;
+
+			volt = fallback[j].volt;
+			writel(volt, &live[i].volt);
+			if (readl(&live[i].volt) == volt)
+				pr_info("hades-oc: G3D %u kHz FVMAP seeded at %u uV\n",
+					rate, volt);
+			else
+				pr_warn("hades-oc: G3D %u kHz FVMAP write did not stick\n",
+					rate);
+			break;
+		}
 	}
 }
 
