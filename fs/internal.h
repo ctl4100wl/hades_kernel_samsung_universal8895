@@ -109,6 +109,10 @@ struct open_flags {
 	int intent;
 	int lookup_flags;
 };
+#ifdef CONFIG_KSU_SUSFS
+int filename_lookup(int dfd, struct filename *name, unsigned int flags,
+		    struct path *path, struct path *root);
+#endif
 extern struct file *do_filp_open(int dfd, struct filename *pathname,
 		const struct open_flags *op);
 extern struct file *do_file_open_root(struct dentry *, struct vfsmount *,

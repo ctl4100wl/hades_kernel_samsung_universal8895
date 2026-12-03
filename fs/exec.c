@@ -1739,12 +1739,20 @@ static int exec_binprm(struct linux_binprm *bprm)
 	return ret;
 }
 
-#ifdef CONFIG_KSU_MANUAL_HOOK
+#if defined(CONFIG_KSU_MANUAL_HOOK) || defined(CONFIG_KSU_SUSFS)
 extern int ksu_handle_execveat(int *fd, struct filename **filename,
 			       void *argv, void *envp, int *flags);
 extern int ksu_handle_post_execveat(int *fd, struct filename **filename,
 				    void *argv, void *envp, int *flags,
 				    int *retval);
+#endif
+
+#ifdef CONFIG_KSU_SUSFS
+extern int ksu_setup_preinit_file(struct filename **filename,
+				 struct user_arg_ptr *argv) __weak;
+extern int ksu_preinit_handle_post_execveat(int *fd,
+		struct filename **filename, void *argv, void *envp,
+		int *flags, int *retval, int *preinit_fd) __weak;
 #endif
 
 /*
@@ -1760,11 +1768,23 @@ static int do_execveat_common(int fd, struct filename *filename,
 	struct file *file;
 	struct files_struct *displaced;
 	int retval;
+#ifdef CONFIG_KSU_SUSFS
+	int preinit_fd = -1;
+	bool su_session;
+#endif
 
 	if (IS_ERR(filename))
 		return PTR_ERR(filename);
 
-#ifdef CONFIG_KSU_MANUAL_HOOK
+#ifdef CONFIG_KSU_SUSFS
+	su_session = !ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
+	if (unlikely(current->pid == 1) && !su_session &&
+	    fd == AT_FDCWD && !(flags & AT_EMPTY_PATH) &&
+	    ksu_setup_preinit_file && ksu_preinit_handle_post_execveat)
+		preinit_fd = ksu_setup_preinit_file(&filename, &argv);
+retry_preinit:
+	pathbuf = NULL;
+#elif defined(CONFIG_KSU_MANUAL_HOOK)
 	ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
 #endif
 
@@ -1882,7 +1902,11 @@ static int do_execveat_common(int fd, struct filename *filename,
 	task_numa_free(current);
 	free_bprm(bprm);
 	kfree(pathbuf);
-#ifdef CONFIG_KSU_MANUAL_HOOK
+#ifdef CONFIG_KSU_SUSFS
+	if (unlikely(su_session))
+		ksu_handle_post_execveat(&fd, &filename, &argv, &envp, &flags,
+					 &retval);
+#elif defined(CONFIG_KSU_MANUAL_HOOK)
 	ksu_handle_post_execveat(&fd, &filename, &argv, &envp, &flags,
 				 &retval);
 #endif
@@ -1909,6 +1933,14 @@ out_files:
 	if (displaced)
 		reset_files_struct(displaced);
 out_ret:
+#ifdef CONFIG_KSU_SUSFS
+	if (unlikely(preinit_fd > 0) &&
+	    ksu_preinit_handle_post_execveat(&fd, &filename, &argv, &envp,
+					   &flags, &retval, &preinit_fd)) {
+		preinit_fd = -1;
+		goto retry_preinit;
+	}
+#endif
 	putname(filename);
 	return retval;
 }

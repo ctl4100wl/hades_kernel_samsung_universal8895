@@ -1,7 +1,7 @@
 #!/sbin/sh
 
 properties() { '
-kernel.string=Hades Pie v12 EAS Benchmark + BakaSU for greatlte
+kernel.string=Hades Pie v12 EAS Benchmark + BakaSU + SuSFS for greatlte
 do.devicecheck=1
 do.modules=0
 do.systemless=0

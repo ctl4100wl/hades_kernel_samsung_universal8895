@@ -158,7 +158,17 @@ static struct GAForensicINFO {
 
 	.rq_struct_curr = 0,
 
+#ifdef CONFIG_THREAD_INFO_IN_TASK
+#ifdef CONFIG_SMP
+	/* Embedded thread_info starts the task containing the CPU field. */
+	.thread_info_struct_cpu = offsetof(struct task_struct, cpu) -
+				  offsetof(struct task_struct, thread_info),
+#else
+	.thread_info_struct_cpu = 0xffff,
+#endif
+#else
 	.thread_info_struct_cpu = offsetof(struct thread_info, cpu),
+#endif
 
 	.task_struct_struct_prio = offsetof(struct task_struct, prio),
 	.task_struct_struct_static_prio

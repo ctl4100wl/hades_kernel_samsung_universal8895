@@ -1,8 +1,8 @@
-name: Build Hades Pie v12 EAS Benchmark AnyKernel3
+name: Build Hades Pie v12 EAS Benchmark SuSFS AnyKernel3
 
 on:
   push:
-    branches: [pie-v12-eas-benchmark]
+    branches: [pie-v12-eas-benchmark-susfs]
   workflow_dispatch:
 
 permissions:
@@ -17,7 +17,7 @@ jobs:
       CROSS_COMPILE: aarch64-linux-gnu-
       DEVICE: greatlte
       AK3_SHA: 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
-      FLASH_ZIP: Hades-Pie-v12-EAS-Benchmark-BakaSU-greatlte-AnyKernel3.zip
+      FLASH_ZIP: Hades-Pie-v12-EAS-Benchmark-BakaSU-SuSFS-greatlte-AnyKernel3.zip
       HOST_FLAGS: "-Wall -Wmissing-prototypes -Wstrict-prototypes -O2 -fomit-frame-pointer -std=gnu89 -Wno-dangling-pointer -fcommon"
 
     steps:
@@ -50,8 +50,9 @@ jobs:
           grep -Fx CONFIG_HADES_EXYNOS8895_EAS=y .config
           grep -Fx CONFIG_CPU_FREQ_DEFAULT_GOV_SCHEDUTIL=y .config
           grep -Fx CONFIG_KSU=y .config
-          grep -Fx CONFIG_KSU_MANUAL_HOOK=y .config
-          ! grep -Eq '^CONFIG_KSU_(TRACEPOINT_HOOK|SUSFS)=y' .config
+          grep -Fx CONFIG_THREAD_INFO_IN_TASK=y .config
+          grep -Fx CONFIG_KSU_SUSFS=y .config
+          ! grep -Eq '^CONFIG_KSU_(TRACEPOINT_HOOK|MANUAL_HOOK)=y' .config
           make -s kernelrelease | tee kernelrelease.txt
           make -j"$(nproc)" HOSTCFLAGS="$HOST_FLAGS" Image dtb.img
           test -s arch/arm64/boot/Image
