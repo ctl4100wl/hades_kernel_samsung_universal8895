@@ -359,18 +359,29 @@ static int gpu_dvfs_update_asv_table(struct kbase_device *kbdev)
 	struct dvfs_rate_volt g3d_rate_volt[48];
 	int cal_get_dvfs_lv_num;
 	int cal_table_size;
-	int of_data_int_array[OF_DATA_NUM_MAX];
+	u32 of_data_int_array[OF_DATA_NUM_MAX];
 	int dvfs_table_row_num = 0, dvfs_table_col_num = 0;
 	int dvfs_table_size = 0;
 	int table_idx;
 	struct device_node *np;
+	int max_clock = platform->gpu_max_clock;
 	int i, j, cal_freq, cal_vol;
 
+	/* Older greatlte DTBs list the OC OPPs but cap the driver at 546 MHz. */
+	if (IS_ENABLED(CONFIG_HADES_EXYNOS8895_OC) &&
+	    platform->gpu_max_clock_limit > 0)
+		max_clock = platform->gpu_max_clock_limit;
+
 	np = kbdev->dev->of_node;
-	gpu_update_config_data_int_array(np, "gpu_dvfs_table_size", of_data_int_array, 2);
+	if (of_property_read_u32_array(np, "gpu_dvfs_table_size",
+				       of_data_int_array, 2))
+		return -EINVAL;
 
 	dvfs_table_row_num = of_data_int_array[0];
 	dvfs_table_col_num = of_data_int_array[1];
+	if (dvfs_table_row_num <= 0 || dvfs_table_row_num > DVFS_TABLE_ROW_MAX ||
+	    dvfs_table_col_num != (platform->gpu_pmqos_cpu_cluster_num == 3 ? 8 : 7))
+		return -EINVAL;
 	dvfs_table_size = dvfs_table_row_num * dvfs_table_col_num;
 
 	if (dvfs_table_size > OF_DATA_NUM_MAX) {
@@ -380,19 +391,28 @@ static int gpu_dvfs_update_asv_table(struct kbase_device *kbdev)
 	dvfs_table = gpu_dvfs_table_default;
 
 	cal_get_dvfs_lv_num = cal_dfs_get_lv_num(platform->g3d_cmu_cal_id);
+	if (cal_get_dvfs_lv_num <= 0 ||
+	    cal_get_dvfs_lv_num > ARRAY_SIZE(g3d_rate_volt))
+		return -EINVAL;
 	cal_table_size = cal_dfs_get_rate_asv_table(platform->g3d_cmu_cal_id, g3d_rate_volt);
-	if (!cal_table_size)
+	if (cal_table_size != cal_get_dvfs_lv_num) {
 		GPU_LOG(DVFS_ERROR, DUMMY, 0u, 0u, "Failed to get G3D ASV table\n");
+		return -EINVAL;
+	}
 
 	GPU_LOG(DVFS_WARNING, DUMMY, 0u, 0u, "ECT table(%d) and gpu driver(%d)\n",
 			cal_get_dvfs_lv_num, dvfs_table_row_num);
 
-	gpu_update_config_data_int_array(np, "gpu_dvfs_table", of_data_int_array, dvfs_table_size);
+	if (of_property_read_u32_array(np, "gpu_dvfs_table",
+				       of_data_int_array, dvfs_table_size))
+		return -EINVAL;
+	memset(dvfs_table, 0, sizeof(gpu_dvfs_table_default));
 
-	for (i = 0; i < cal_get_dvfs_lv_num; i++) {
+	for (i = 0; i < cal_table_size; i++) {
 		cal_freq = g3d_rate_volt[i].rate;
 		cal_vol = g3d_rate_volt[i].volt;
-		if (cal_freq <= platform->gpu_max_clock && cal_freq >= platform->gpu_min_clock) {
+		if (cal_vol > 0 && cal_freq <= max_clock &&
+		    cal_freq >= platform->gpu_min_clock) {
 			for (j = 0; j < dvfs_table_row_num; j++) {
 				table_idx = j * dvfs_table_col_num;
 				// Compare cal_freq with DVFS table freq
@@ -422,6 +442,26 @@ static int gpu_dvfs_update_asv_table(struct kbase_device *kbdev)
 				}
 			}
 		}
+	}
+
+	if (IS_ENABLED(CONFIG_HADES_EXYNOS8895_OC)) {
+		/* Governors step by index, so remove DT rows absent from CAL/ASV. */
+		for (i = 0, j = 0; i < dvfs_table_row_num; i++) {
+			if (!dvfs_table[i].clock)
+				continue;
+			if (j && dvfs_table[i].clock >= dvfs_table[j - 1].clock)
+				return -EINVAL;
+			dvfs_table[j++] = dvfs_table[i];
+		}
+		if (!j || dvfs_table[j - 1].clock != platform->gpu_min_clock)
+			return -EINVAL;
+
+		platform->gpu_max_clock = dvfs_table[0].clock;
+		platform->gpu_max_clock_limit = platform->gpu_max_clock;
+		for (i = 0; i < G3D_MAX_GOVERNOR_NUM; i++)
+			gpu_dvfs_update_table_size(i, j);
+		dev_info(kbdev->dev, "G3D calibrated DVFS ceiling: %d kHz\n",
+			 platform->gpu_max_clock);
 	}
 	return 0;
 }
@@ -457,7 +497,9 @@ static int gpu_context_init(struct kbase_device *kbdev)
 
 	gpu_dvfs_update_config_data_from_dt(kbdev);
 #ifdef CONFIG_MALI_DVFS
-	gpu_dvfs_update_asv_table(kbdev);
+	if (gpu_dvfs_update_asv_table(kbdev) &&
+	    IS_ENABLED(CONFIG_HADES_EXYNOS8895_OC))
+		return -EINVAL;
 #endif
 
 	core_props = &(kbdev->gpu_props.props.core_props);
@@ -655,6 +697,9 @@ static int kbase_platform_exynos5_init(struct kbase_device *kbdev)
 
 init_fail:
 	kfree(kbdev->platform_context);
+	kbdev->platform_context = NULL;
+	if (pkbdev == kbdev)
+		pkbdev = NULL;
 
 	return -1;
 }

@@ -631,9 +631,7 @@ int gpu_dvfs_get_utilization(void)
 int gpu_dvfs_get_max_freq(void)
 {
 	struct kbase_device *kbdev = pkbdev;
-	struct exynos_context *platform = (struct exynos_context *) kbdev->platform_context;
+	struct exynos_context *platform = kbdev ? kbdev->platform_context : NULL;
 
-	DVFS_ASSERT(platform);
-
-	return platform->gpu_max_clock;
+	return platform ? platform->gpu_max_clock : 0;
 }

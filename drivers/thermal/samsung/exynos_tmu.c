@@ -1240,18 +1240,27 @@ static int exynos_map_dt_data(struct platform_device *pdev)
 	return 0;
 }
 #ifdef CONFIG_GPU_THERMAL
+#if defined(CONFIG_HADES_EXYNOS8895_OC) && defined(CONFIG_MALI_TMIX_R16P0)
+extern int gpu_dvfs_get_max_freq(void);
+#endif
+
 static int gpu_cooling_table_init(struct platform_device *pdev)
 {
 	struct cpufreq_frequency_table *table_ptr;
-	unsigned int table_size;
+	unsigned int table_size, i, first = 0;
+#if defined(CONFIG_HADES_EXYNOS8895_OC) && defined(CONFIG_MALI_TMIX_R16P0)
+	unsigned int max_freq;
+#endif
 	u32 gpu_idx_num = 0;
-	int ret = 0, i = 0;
+	int ret;
 
 	/* gpu cooling frequency table parse */
 	ret = of_property_read_u32(pdev->dev.of_node, "gpu_idx_num",
 					&gpu_idx_num);
-	if (ret < 0)
-		dev_err(&pdev->dev, "gpu_idx_num happend error value\n");
+	if (ret)
+		return ret;
+	if (gpu_idx_num > ARRAY_SIZE(gpu_freq_table))
+		return -EINVAL;
 
 	if (gpu_idx_num) {
 		table_ptr = kzalloc(sizeof(struct cpufreq_frequency_table)
@@ -1265,13 +1274,31 @@ static int gpu_cooling_table_init(struct platform_device *pdev)
 		ret = of_property_read_u32_array(pdev->dev.of_node, "gpu_cooling_table",
 			(unsigned int *)table_ptr, table_size * gpu_idx_num);
 
-		for (i = 0; i < gpu_idx_num; i++) {
-			gpu_freq_table[i].flags = table_ptr[i].flags;
-			gpu_freq_table[i].driver_data = table_ptr[i].driver_data;
-			gpu_freq_table[i].frequency = table_ptr[i].frequency;
-			dev_info(&pdev->dev, "[GPU TMU] index : %d, frequency : %d \n",
-				gpu_freq_table[i].driver_data, gpu_freq_table[i].frequency);
+		if (ret)
+			goto free_table;
+
+#if defined(CONFIG_HADES_EXYNOS8895_OC) && defined(CONFIG_MALI_TMIX_R16P0)
+		/* State zero represents the unthrottled calibrated maximum. */
+		max_freq = gpu_dvfs_get_max_freq();
+		if (max_freq > table_ptr[0].frequency) {
+			if (gpu_idx_num == ARRAY_SIZE(gpu_freq_table)) {
+				ret = -EINVAL;
+				goto free_table;
+			}
+			gpu_freq_table[0] = table_ptr[0];
+			gpu_freq_table[0].frequency = max_freq;
+			first = 1;
 		}
+#endif
+		memcpy(&gpu_freq_table[first], table_ptr,
+		       gpu_idx_num * sizeof(*table_ptr));
+		for (i = 0; i < first + gpu_idx_num; i++) {
+			if (first)
+				gpu_freq_table[i].driver_data = i;
+			dev_info(&pdev->dev, "[GPU TMU] index : %u, frequency : %u\n",
+				 gpu_freq_table[i].driver_data, gpu_freq_table[i].frequency);
+		}
+free_table:
 		kfree(table_ptr);
 	}
 	return ret;

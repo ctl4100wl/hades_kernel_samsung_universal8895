@@ -92,6 +92,10 @@ static unsigned int gpufreq_dev_count;
 
 extern struct cpufreq_frequency_table gpu_freq_table[];
 
+/* The Exynos8895 r16 Mali driver and its DT table both use kHz. */
+#define GPU_COOLING_KHZ (IS_ENABLED(CONFIG_HADES_EXYNOS8895_OC) && \
+			 IS_ENABLED(CONFIG_MALI_TMIX_R16P0))
+
 /**
  * get_idr - function to get a unique id.
  * @idr: struct idr * handle used to create a id.
@@ -477,7 +481,7 @@ static int get_static_power(struct gpufreq_cooling_device *gpufreq_device,
 			    struct thermal_zone_device *tz, unsigned long freq,
 			    u32 *power)
 {
-	unsigned long voltage;
+	int voltage;
 
 	if (freq == 0) {
 		*power = 0;
@@ -486,7 +490,7 @@ static int get_static_power(struct gpufreq_cooling_device *gpufreq_device,
 
 	voltage = gpu_dvfs_get_voltage(freq);
 
-	if (voltage == 0) {
+	if (voltage <= 0) {
 		pr_warn("Failed to get voltage for frequency %lu\n", freq);
 		return -EINVAL;
 	}
@@ -531,6 +535,7 @@ extern struct thermal_data_devices thermal_data_info[THERMAL_ZONE_MAX];
 static int gpufreq_apply_cooling(struct gpufreq_cooling_device *gpufreq_device,
 				 unsigned long cooling_state)
 {
+	unsigned int frequency;
 #if defined(CONFIG_SEC_DEBUG_HW_PARAM)
 	int tid = gpufreq_device->id + THERMAL_ZONE_GPU;
 #endif
@@ -538,6 +543,10 @@ static int gpufreq_apply_cooling(struct gpufreq_cooling_device *gpufreq_device,
 	/* Check if the old cooling action is same as new cooling action */
 	if (gpufreq_device->gpufreq_state == cooling_state)
 		return 0;
+
+	if (GPU_COOLING_KHZ &&
+	    get_property(0, cooling_state, &frequency, GET_FREQ))
+		return -EINVAL;
 
 	gpufreq_device->gpufreq_state = cooling_state;
 
@@ -550,7 +559,10 @@ static int gpufreq_apply_cooling(struct gpufreq_cooling_device *gpufreq_device,
 	last_time[tid] = curr_time[tid];	
 #endif
 		
-	blocking_notifier_call_chain(&gpu_notifier, GPU_THROTTLING, &cooling_state);
+	if (GPU_COOLING_KHZ)
+		blocking_notifier_call_chain(&gpu_notifier, GPU_THROTTLING, &frequency);
+	else
+		blocking_notifier_call_chain(&gpu_notifier, GPU_THROTTLING, &cooling_state);
 
 	return 0;
 }
@@ -728,7 +740,12 @@ static int gpufreq_state2power(struct thermal_cooling_device *cdev,
 	int ret;
 	struct gpufreq_cooling_device *gpufreq_device = cdev->devdata;
 
-	freq = gpu_freq_table[state].frequency / 1000;
+	if (GPU_COOLING_KHZ) {
+		if (get_property(0, state, &freq, GET_FREQ))
+			return -EINVAL;
+	} else {
+		freq = gpu_freq_table[state].frequency / 1000;
+	}
 	if (!freq)
 		return -EINVAL;
 
@@ -780,7 +797,24 @@ static int gpufreq_power2state(struct thermal_cooling_device *cdev,
 	dyn_power = dyn_power > 0 ? dyn_power : 0;
 	target_freq = gpu_power_to_freq(gpufreq_device, dyn_power);
 
-	*state = gpufreq_cooling_get_level(0, target_freq * 1000);
+	if (GPU_COOLING_KHZ) {
+		unsigned int max_level, frequency;
+		unsigned long level;
+
+		if (get_property(0, 0, &max_level, GET_MAXL))
+			return -EINVAL;
+
+		/* A DVFS step between cooling levels must round down. */
+		for (level = 0; level < max_level; level++) {
+			if (get_property(0, level, &frequency, GET_FREQ))
+				return -EINVAL;
+			if (frequency <= target_freq)
+				break;
+		}
+		*state = level;
+	} else {
+		*state = gpufreq_cooling_get_level(0, target_freq * 1000);
+	}
 	if (*state == THERMAL_CSTATE_INVALID) {
 		pr_warn("Failed to convert %dKHz for gpu into a cdev state\n",
 				     target_freq);
