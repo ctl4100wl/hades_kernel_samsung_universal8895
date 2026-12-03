@@ -179,6 +179,94 @@ int fvmap_get_raw_voltage_table(unsigned int id)
 	return 0;
 }
 
+#ifdef CONFIG_HADES_EXYNOS8895_OC
+#define HADES_VOLT_STEP_UV 6250
+#define HADES_G3D_683_KHZ 683000U
+#define HADES_G3D_683_UV 750000U
+
+static DEFINE_MUTEX(hades_fvmap_lock);
+
+static struct rate_volt *hades_volt_rows(unsigned int id, unsigned int *count,
+				       unsigned int *offset)
+{
+	struct fvmap_header *header = fvmap_base;
+	unsigned int idx = GET_IDX(id);
+
+	if (!header || !sram_fvmap_base || !IS_ACPM_VCLK(id) ||
+	    idx >= cmucal_get_list_size(ACPM_VCLK_TYPE))
+		return NULL;
+
+	*count = header[idx].num_of_lv;
+	*offset = header[idx].o_ratevolt;
+	if (!*count || *offset > FVMAP_SIZE ||
+	    !IS_ALIGNED(*offset, sizeof(unsigned int)) ||
+	    *count > (FVMAP_SIZE - *offset) / sizeof(struct rate_volt))
+		return NULL;
+
+	return (void *)header + *offset;
+}
+
+/*
+ * Some Exynos8895 firmware exposes the 683 MHz slot with zero voltage.
+ * A2N R66 uses 750000 uV for this exact operating point. Seed the live
+ * slot before taking the Linux snapshot so both users agree on its value.
+ */
+static void hades_fvmap_seed_g3d(unsigned int id)
+{
+	struct rate_volt __iomem *live;
+	unsigned int count, offset, i;
+
+	if (id != ACPM_DVFS_G3D ||
+	    cal_dfs_get_max_freq(id) < HADES_G3D_683_KHZ ||
+	    !hades_volt_rows(id, &count, &offset))
+		return;
+
+	live = sram_fvmap_base + offset;
+	for (i = 0; i < count; i++) {
+		if (readl(&live[i].rate) != HADES_G3D_683_KHZ)
+			continue;
+		if (readl(&live[i].volt))
+			return;
+
+		writel(HADES_G3D_683_UV, &live[i].volt);
+		if (readl(&live[i].volt) == HADES_G3D_683_UV)
+			pr_info("hades-oc: G3D %u kHz FVMAP seeded at %u uV\n",
+				HADES_G3D_683_KHZ, HADES_G3D_683_UV);
+		else
+			pr_warn("hades-oc: G3D %u kHz FVMAP write did not stick\n",
+				HADES_G3D_683_KHZ);
+		return;
+	}
+}
+
+/* Match the ECT clock list to firmware slots by frequency. */
+int hades_fvmap_match_rates(unsigned int id, struct dvfs_rate_volt *table,
+			   unsigned int entries)
+{
+	struct rate_volt *rows;
+	unsigned int count, offset, i, j;
+
+	mutex_lock(&hades_fvmap_lock);
+	rows = hades_volt_rows(id, &count, &offset);
+	if (!rows) {
+		mutex_unlock(&hades_fvmap_lock);
+		return 0;
+	}
+
+	for (i = 0; i < entries; i++) {
+		table[i].volt = 0;
+		for (j = 0; j < count; j++) {
+			if (rows[j].rate == table[i].rate) {
+				table[i].volt = rows[j].volt;
+				break;
+			}
+		}
+	}
+	mutex_unlock(&hades_fvmap_lock);
+	return entries;
+}
+#endif
+
 static void fvmap_copy_from_sram(void __iomem *map_base, void __iomem *sram_base)
 {
 	struct fvmap_header *fvmap_header, *header;
@@ -224,6 +312,9 @@ static void fvmap_copy_from_sram(void __iomem *map_base, void __iomem *sram_base
 		pr_info("  num_of_lv      : %d\n", fvmap_header[i].num_of_lv);
 		pr_info("  num_of_members : %d\n", fvmap_header[i].num_of_members);
 
+#ifdef CONFIG_HADES_EXYNOS8895_OC
+		hades_fvmap_seed_g3d(ACPM_VCLK_TYPE | i);
+#endif
 		old = sram_base + fvmap_header[i].o_ratevolt;
 		new = map_base + fvmap_header[i].o_ratevolt;
 		if (init_margin_table[i])
@@ -274,30 +365,6 @@ int fvmap_init(void __iomem *sram_base)
 }
 
 #ifdef CONFIG_HADES_EXYNOS8895_OC
-#define HADES_VOLT_STEP_UV 6250
-
-static DEFINE_MUTEX(hades_fvmap_lock);
-
-static struct rate_volt *hades_volt_rows(unsigned int id, unsigned int *count,
-				       unsigned int *offset)
-{
-	struct fvmap_header *header = fvmap_base;
-	unsigned int idx = GET_IDX(id);
-
-	if (!header || !sram_fvmap_base || !IS_ACPM_VCLK(id) ||
-	    idx >= cmucal_get_list_size(ACPM_VCLK_TYPE))
-		return NULL;
-
-	*count = header[idx].num_of_lv;
-	*offset = header[idx].o_ratevolt;
-	if (!*count || *offset > FVMAP_SIZE ||
-	    !IS_ALIGNED(*offset, sizeof(unsigned int)) ||
-	    *count > (FVMAP_SIZE - *offset) / sizeof(struct rate_volt))
-		return NULL;
-
-	return (void *)header + *offset;
-}
-
 ssize_t hades_volt_table_show(unsigned int id, char *buf)
 {
 	unsigned long max_rate = cal_dfs_get_max_freq(id);

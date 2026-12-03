@@ -46,6 +46,11 @@ struct dvfs_table {
 #ifdef CONFIG_ACPM_DVFS
 extern int fvmap_init(void __iomem *sram_base);
 extern int fvmap_get_voltage_table(unsigned int id, unsigned int *table);
+#ifdef CONFIG_HADES_EXYNOS8895_OC
+struct dvfs_rate_volt;
+int hades_fvmap_match_rates(unsigned int id, struct dvfs_rate_volt *table,
+			   unsigned int entries);
+#endif
 #else
 static inline int fvmap_init(phys_addr_t phys_addr)
 {

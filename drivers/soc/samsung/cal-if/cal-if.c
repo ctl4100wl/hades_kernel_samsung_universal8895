@@ -339,6 +339,15 @@ int cal_dfs_get_rate_asv_table(unsigned int id,
 	if (num_of_entry == 0)
 		return 0;
 
+#ifdef CONFIG_HADES_EXYNOS8895_OC
+	if (id == ACPM_DVFS_G3D) {
+		for (idx = 0; idx < num_of_entry; idx++)
+			table[idx].rate = rate[idx];
+
+		return hades_fvmap_match_rates(id, table, num_of_entry);
+	}
+#endif
+
 	if (num_of_entry != cal_dfs_get_asv_table(id, volt))
 		return 0;
 
