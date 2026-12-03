@@ -456,6 +456,10 @@ static int gpu_dvfs_update_asv_table(struct kbase_device *kbdev)
 		if (!j || dvfs_table[j - 1].clock != platform->gpu_min_clock)
 			return -EINVAL;
 
+		/* Permit stepping above the DT ceiling before 100% utilization. */
+		for (i = 1; i < j && dvfs_table[i].clock >= platform->gpu_max_clock; i++)
+			dvfs_table[i].max_threshold = min(dvfs_table[i].max_threshold, 95);
+
 		platform->gpu_max_clock = dvfs_table[0].clock;
 		platform->gpu_max_clock_limit = platform->gpu_max_clock;
 		for (i = 0; i < G3D_MAX_GOVERNOR_NUM; i++)

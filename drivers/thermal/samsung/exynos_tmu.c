@@ -1280,6 +1280,10 @@ static int gpu_cooling_table_init(struct platform_device *pdev)
 #if defined(CONFIG_HADES_EXYNOS8895_OC) && defined(CONFIG_MALI_TMIX_R16P0)
 		/* State zero represents the unthrottled calibrated maximum. */
 		max_freq = gpu_dvfs_get_max_freq();
+		if (!max_freq) {
+			ret = -EPROBE_DEFER;
+			goto free_table;
+		}
 		if (max_freq > table_ptr[0].frequency) {
 			if (gpu_idx_num == ARRAY_SIZE(gpu_freq_table)) {
 				ret = -EINVAL;
