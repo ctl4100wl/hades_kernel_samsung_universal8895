@@ -4699,7 +4699,7 @@
 			polling-delay = <1000>;
 			thermal-sensors = <&tmuctrl_0>;
 			governor = "power_allocator";
-			sustainable-power = <3000>;
+			sustainable-power = <2000>;
 			k_po = <100>;
 			k_pu = <85>;
 			k_i = <100>;
@@ -4713,12 +4713,12 @@
 					type = "active";
 				};
 				mngs_alert0: mngs-alert0 {
-					temperature = <90000>; /* millicelsius */
+					temperature = <55000>; /* millicelsius */
 					hysteresis = <2000>; /* millicelsius */
 					type = "active";
 				};
 				mngs_alert1: mngs-alert1 {
-					temperature = <92000>; /* millicelsius */
+					temperature = <83000>; /* millicelsius */
 					hysteresis = <5000>; /* millicelsius */
 					type = "passive";
 				};
@@ -4754,7 +4754,7 @@
 					type = "active";
 				};
 				apo_alert1: apo-alert1 {
-					temperature = <78000>; /* millicelsius */
+					temperature = <76000>; /* millicelsius */
 					hysteresis = <5000>; /* millicelsius */
 					type = "active";
 				};
@@ -4854,7 +4854,7 @@
 					type = "active";
 				};
 				gpu_alert0: gpu-alert0 {
-					temperature = <81000>; /* millicelsius */
+					temperature = <78000>; /* millicelsius */
 					hysteresis = <2000>; /* millicelsius */
 					type = "active";
 				};
