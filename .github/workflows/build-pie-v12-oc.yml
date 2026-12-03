@@ -56,6 +56,7 @@ jobs:
           make -j"$(nproc)" HOSTCFLAGS="$HOST_FLAGS" Image dtb.img
           test -s arch/arm64/boot/Image
           test -s arch/arm64/boot/dtb.img
+          test "$(od -An -tx1 -N4 arch/arm64/boot/dtb.img | tr -d '[:space:]')" = 44544248
           sha256sum arch/arm64/boot/Image arch/arm64/boot/dtb.img > SHA256SUMS
       - name: Package and verify AnyKernel3
         run: |

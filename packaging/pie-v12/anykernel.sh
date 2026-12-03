@@ -21,5 +21,19 @@ PATCH_VBMETA_FLAG=auto;
 
 . tools/ak3-core.sh;
 
+is_samsung_dtb() {
+  [ -s "$1" ] &&
+    [ "$(od -An -tx1 -N4 "$1" | tr -d '[:space:]')" = 44544248 ];
+}
+
+is_samsung_dtb "$AKHOME/dtb.img" ||
+  abort "Missing or invalid Samsung DTB in the ZIP. Aborting...";
 split_boot;
+
+# magiskboot unpacks the legacy Samsung boot-image DTB as "extra".
+is_samsung_dtb "$SPLITIMG/extra" ||
+  abort "Installed boot image has no Samsung DTBH section. Aborting...";
+cp -f "$AKHOME/dtb.img" "$SPLITIMG/extra" ||
+  abort "Could not stage the Samsung boot DTB. Aborting...";
+ui_print "Replacing the Samsung boot DTB...";
 flash_boot;
